@@ -3,7 +3,8 @@
   "name": "Obuchator",
   "version": "0.1.0",
   "minAppVersion": "1.7.2",
-  "description": "Учитесь по своим заметкам: тесты, повторение и AI-помощник прямо в Obsidian.",
-  "author": "Obuchator",
+  "description": "Open your Obuchator learning workspace, sync the current vault, and refresh its study index from Obsidian.",
+  "author": "gfdgfd-stack",
+  "authorUrl": "https://github.com/gfdgfd-stack",
   "isDesktopOnly": true
 }

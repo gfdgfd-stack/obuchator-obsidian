@@ -5,6 +5,7 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
+  type SettingDefinitionItem,
   WorkspaceLeaf,
   requestUrl,
 } from "obsidian";
@@ -125,7 +126,7 @@ class ObuchatorView extends ItemView {
     state.createEl("code", { text: normalizeServerUrlSafely(this.plugin.settings.serverUrl) });
 
     const hint = state.createDiv({ cls: "obuchator-hint" });
-    hint.createEl("span", { text: "1" });
+    hint.createSpan({ text: "1" });
     hint.createEl("p", { text: "Запустите приложение командой npm run dev" });
 
     const actions = state.createDiv({ cls: "obuchator-actions" });
@@ -157,11 +158,11 @@ export default class ObuchatorPlugin extends Plugin {
     await this.loadSettings();
     this.registerView(VIEW_TYPE, (leaf) => new ObuchatorView(leaf, this));
 
-    this.addRibbonIcon("graduation-cap", "Открыть Obuchator", () => {
+    this.addRibbonIcon("graduation-cap", "Открыть приложение", () => {
       void this.activateView();
     });
     this.addCommand({
-      id: "open-obuchator",
+      id: "open-application",
       name: "Открыть приложение",
       callback: () => void this.activateView(),
     });
@@ -182,7 +183,6 @@ export default class ObuchatorPlugin extends Plugin {
 
   onunload(): void {
     if (this.scanTimer !== null) window.clearTimeout(this.scanTimer);
-    this.app.workspace.detachLeavesOfType(VIEW_TYPE);
   }
 
   async activateView(): Promise<void> {
@@ -307,11 +307,73 @@ class ObuchatorSettingTab extends PluginSettingTab {
     super(plugin.app, plugin);
   }
 
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [
+      {
+        name: "Адрес приложения",
+        desc: "Адрес запущенного приложения.",
+        control: {
+          type: "text",
+          key: "serverUrl",
+          placeholder: DEFAULT_SERVER_URL,
+        },
+      },
+      {
+        name: "Подключать vault при открытии",
+        desc: "Obuchator автоматически добавит текущее хранилище, сохранив остальные.",
+        control: {
+          type: "toggle",
+          key: "syncVaultOnOpen",
+        },
+      },
+      {
+        name: "Автообновление конспектов",
+        desc: "Индекс обновится через две секунды после изменения, переименования или удаления заметки.",
+        control: {
+          type: "toggle",
+          key: "autoScan",
+        },
+      },
+      {
+        name: "Проверка подключения",
+        desc: "Подключить текущий vault и сразу обновить его заметки.",
+        render: (setting) => {
+          setting.addButton((button) =>
+            button
+              .setButtonText("Проверить и синхронизировать")
+              .setCta()
+              .onClick(async () => {
+                button.setDisabled(true).setButtonText("Подключаем…");
+                try {
+                  const result = await this.plugin.connectVault(true);
+                  new Notice(`Obuchator подключён. Заметок: ${result.scan?.scanned ?? 0}.`);
+                  await this.plugin.refreshViews();
+                } catch (error) {
+                  const message = error instanceof Error ? error.message : "Не удалось подключиться.";
+                  new Notice(`Obuchator: ${message}`, 7_000);
+                } finally {
+                  button.setDisabled(false).setButtonText("Проверить и синхронизировать");
+                }
+              })
+          );
+        },
+      },
+      {
+        name: "Открыть приложение",
+        desc: "Открыть учебное пространство Obuchator в новой вкладке.",
+        render: (setting) => {
+          setting.addButton((button) =>
+            button.setButtonText("Открыть приложение").onClick(() => void this.plugin.activateView())
+          );
+        },
+      },
+    ];
+  }
+
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("obuchator-settings");
-    containerEl.createEl("h2", { text: "Obuchator" });
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text: "Учитесь по своим заметкам, не выходя из Obsidian.",
@@ -319,7 +381,7 @@ class ObuchatorSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Адрес приложения")
-      .setDesc("Локальный адрес запущенного Obuchator.")
+      .setDesc("Адрес запущенного приложения.")
       .addText((text) =>
         text
           .setPlaceholder(DEFAULT_SERVER_URL)
@@ -373,7 +435,7 @@ class ObuchatorSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl).addButton((button) =>
-      button.setButtonText("Открыть Obuchator").onClick(() => void this.plugin.activateView())
+      button.setButtonText("Открыть приложение").onClick(() => void this.plugin.activateView())
     );
   }
 }
