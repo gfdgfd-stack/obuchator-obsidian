@@ -1,0 +1,9 @@
+{
+  "id": "obuchator",
+  "name": "Obuchator",
+  "version": "0.1.0",
+  "minAppVersion": "1.7.2",
+  "description": "Учитесь по своим заметкам: тесты, повторение и AI-помощник прямо в Obsidian.",
+  "author": "Obuchator",
+  "isDesktopOnly": true
+}
