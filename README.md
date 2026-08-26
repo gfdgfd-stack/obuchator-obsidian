@@ -5,7 +5,7 @@ Obuchator opens your learning workspace in an Obsidian tab, connects the current
 ## Requirements
 
 - Obsidian Desktop 1.7.2 or newer on Windows, macOS, or Linux.
-- A running Obuchator companion service. The default address is `http://127.0.0.1:3000`.
+- A running Obuchator companion service. The default address is `http://127.0.0.1:3100`.
 
 The companion service is distributed and maintained separately. Its source code is not included in this plugin repository. This release is intended for users who already have an Obuchator installation.
 
@@ -16,7 +16,11 @@ The companion service is distributed and maintained separately. Its source code 
 3. Select the graduation-cap icon in the left ribbon, or run **Obuchator: Open application** from the command palette.
 4. Keep **Auto-refresh notes** enabled to update the study index after vault changes.
 
-The plugin keeps the full Obuchator interface and features inside its own Obsidian tab. It also provides commands for opening the workspace and manually syncing the current vault.
+The plugin keeps the full Obuchator interface and features inside its own Obsidian tab. Commands open a 10- or 20-minute study session, FSRS review, the personal learning report, and manual vault sync.
+
+Use **Open source** after answering a quiz or review question to return to the exact supporting quote. The plugin verifies the iframe origin, opens the Markdown file in the current vault, relocates a quote if surrounding text moved, and selects it in the editor.
+
+The Markdown file menu also includes **Open note in Obuchator**.
 
 ## Network and privacy disclosure
 

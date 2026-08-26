@@ -1,11 +1,13 @@
 import {
   FileSystemAdapter,
   ItemView,
+  MarkdownView,
   Notice,
   Plugin,
   PluginSettingTab,
   Setting,
   type SettingDefinitionItem,
+  TFile,
   WorkspaceLeaf,
   requestUrl,
 } from "obsidian";
@@ -16,6 +18,14 @@ const BRIDGE_HEADER = "x-obuchator-plugin";
 const BRIDGE_HEADER_VALUE = "obsidian";
 const SCAN_DELAY_MS = 2_000;
 const ERROR_NOTICE_COOLDOWN_MS = 60_000;
+
+interface OpenSourceMessage {
+  type: "obuchator:open-source";
+  notePath: string;
+  sourceStart?: number;
+  sourceEnd?: number;
+  sourceQuote?: string;
+}
 
 interface ObuchatorSettings {
   serverUrl: string;
@@ -50,6 +60,7 @@ function responseError(response: { json: unknown; status: number }): string {
 
 class ObuchatorView extends ItemView {
   private renderId = 0;
+  private messageHandler: ((event: MessageEvent) => void) | null = null;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: ObuchatorPlugin) {
     super(leaf);
@@ -90,7 +101,12 @@ class ObuchatorView extends ItemView {
     }
   }
 
+  async onClose(): Promise<void> {
+    this.detachFrameBridge();
+  }
+
   private prepareContent(): HTMLElement {
+    this.detachFrameBridge();
     this.contentEl.empty();
     this.contentEl.addClass("obuchator-plugin-view");
     return this.contentEl;
@@ -114,7 +130,13 @@ class ObuchatorView extends ItemView {
         referrerpolicy: "no-referrer",
       },
     });
-    iframe.src = createAppUrl(this.plugin.settings.serverUrl);
+    iframe.src = createAppUrl(this.plugin.settings.serverUrl, this.plugin.activeRoute);
+    const expectedOrigin = new URL(normalizeServerUrl(this.plugin.settings.serverUrl)).origin;
+    this.messageHandler = (event) => {
+      if (event.source !== iframe.contentWindow || event.origin !== expectedOrigin) return;
+      void this.plugin.openSource(event.data);
+    };
+    window.addEventListener("message", this.messageHandler);
   }
 
   private renderError(message: string): void {
@@ -137,6 +159,11 @@ class ObuchatorView extends ItemView {
       window.open(createAppUrl(this.plugin.settings.serverUrl), "_blank", "noopener,noreferrer");
     });
   }
+
+  private detachFrameBridge(): void {
+    if (this.messageHandler) window.removeEventListener("message", this.messageHandler);
+    this.messageHandler = null;
+  }
 }
 
 function normalizeServerUrlSafely(value: string): string {
@@ -149,6 +176,7 @@ function normalizeServerUrlSafely(value: string): string {
 
 export default class ObuchatorPlugin extends Plugin {
   settings: ObuchatorSettings = { ...DEFAULT_SETTINGS };
+  activeRoute = "/";
   private scanTimer: number | null = null;
   private scanInFlight = false;
   private scanQueued = false;
@@ -159,12 +187,32 @@ export default class ObuchatorPlugin extends Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new ObuchatorView(leaf, this));
 
     this.addRibbonIcon("graduation-cap", "Открыть приложение", () => {
-      void this.activateView();
+      void this.openRoute("/");
     });
     this.addCommand({
       id: "open-application",
       name: "Открыть приложение",
-      callback: () => void this.activateView(),
+      callback: () => void this.openRoute("/"),
+    });
+    this.addCommand({
+      id: "start-study-session",
+      name: "Начать учебную сессию",
+      callback: () => void this.openRoute("/study?minutes=20"),
+    });
+    this.addCommand({
+      id: "start-quick-study-session",
+      name: "Начать быструю сессию на 10 минут",
+      callback: () => void this.openRoute("/study?minutes=10&restart=1"),
+    });
+    this.addCommand({
+      id: "open-review",
+      name: "Открыть повторение",
+      callback: () => void this.openRoute("/review"),
+    });
+    this.addCommand({
+      id: "open-insights",
+      name: "Открыть личный учебный отчёт",
+      callback: () => void this.openRoute("/insights"),
     });
     this.addCommand({
       id: "sync-vault",
@@ -172,6 +220,15 @@ export default class ObuchatorPlugin extends Plugin {
       callback: () => void this.syncNow(true),
     });
     this.addSettingTab(new ObuchatorSettingTab(this));
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!(file instanceof TFile) || file.extension !== "md") return;
+        menu.addItem((item) => item
+          .setTitle("Открыть заметку в учебном приложении")
+          .setIcon("graduation-cap")
+          .onClick(() => void this.openRoute(`/vault?path=${encodeURIComponent(file.path)}`)));
+      })
+    );
 
     this.app.workspace.onLayoutReady(() => {
       this.registerVaultEvents();
@@ -192,6 +249,45 @@ export default class ObuchatorPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  async openRoute(route: string): Promise<void> {
+    this.activeRoute = route;
+    await this.activateView();
+    await this.refreshViews();
+  }
+
+  async openSource(value: unknown): Promise<void> {
+    if (!value || typeof value !== "object") return;
+    const message = value as Partial<OpenSourceMessage>;
+    if (message.type !== "obuchator:open-source" || typeof message.notePath !== "string") return;
+    const notePath = message.notePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!notePath.endsWith(".md") || notePath.split("/").includes("..")) return;
+    const file = this.app.vault.getAbstractFileByPath(notePath);
+    if (!(file instanceof TFile)) {
+      new Notice(`Obuchator: заметка «${notePath}» не найдена.`);
+      return;
+    }
+
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.openFile(file);
+    await this.app.workspace.revealLeaf(leaf);
+    if (!(leaf.view instanceof MarkdownView)) return;
+
+    const editor = leaf.view.editor;
+    const content = editor.getValue();
+    const quote = typeof message.sourceQuote === "string" ? message.sourceQuote : "";
+    let start = Number.isInteger(message.sourceStart) ? message.sourceStart as number : -1;
+    let end = Number.isInteger(message.sourceEnd) ? message.sourceEnd as number : -1;
+    if (!quote || content.slice(start, end) !== quote) {
+      start = quote ? content.indexOf(quote) : -1;
+      end = start >= 0 ? start + quote.length : -1;
+    }
+    if (start < 0 || end < start) return;
+    const from = editor.offsetToPos(start);
+    const to = editor.offsetToPos(end);
+    editor.setSelection(from, to);
+    editor.scrollIntoView({ from, to }, true);
   }
 
   async ensureReady(): Promise<void> {
@@ -363,7 +459,7 @@ class ObuchatorSettingTab extends PluginSettingTab {
         desc: "Открыть учебное пространство Obuchator в новой вкладке.",
         render: (setting) => {
           setting.addButton((button) =>
-            button.setButtonText("Открыть приложение").onClick(() => void this.plugin.activateView())
+            button.setButtonText("Открыть приложение").onClick(() => void this.plugin.openRoute("/"))
           );
         },
       },
@@ -435,7 +531,7 @@ class ObuchatorSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl).addButton((button) =>
-      button.setButtonText("Открыть приложение").onClick(() => void this.plugin.activateView())
+      button.setButtonText("Открыть приложение").onClick(() => void this.plugin.openRoute("/"))
     );
   }
 }
