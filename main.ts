@@ -1,6 +1,5 @@
 import {
   FileSystemAdapter,
-  ItemView,
   MarkdownView,
   Notice,
   Plugin,
@@ -8,41 +7,15 @@ import {
   Setting,
   type SettingDefinitionItem,
   TFile,
-  WorkspaceLeaf,
-  requestUrl,
 } from "obsidian";
-import { createAppUrl, createBridgeUrl, DEFAULT_SERVER_URL, normalizeServerUrl } from "./url";
+import { ObuchatorClient } from "./src/client";
+import { normalizeSourcePath } from "./src/domain";
+import type { BridgeResponse, ObuchatorSettings, ScreenId } from "./src/types";
+import { ObuchatorNativeView, VIEW_TYPE } from "./src/view";
+import { DEFAULT_SERVER_URL, normalizeServerUrl } from "./url";
 
-const VIEW_TYPE = "obuchator-view";
-const BRIDGE_HEADER = "x-obuchator-plugin";
-const BRIDGE_HEADER_VALUE = "obsidian";
 const SCAN_DELAY_MS = 2_000;
 const ERROR_NOTICE_COOLDOWN_MS = 60_000;
-
-interface OpenSourceMessage {
-  type: "obuchator:open-source";
-  notePath: string;
-  sourceStart?: number;
-  sourceEnd?: number;
-  sourceQuote?: string;
-}
-
-interface ObuchatorSettings {
-  serverUrl: string;
-  syncVaultOnOpen: boolean;
-  autoScan: boolean;
-}
-
-interface BridgeResponse {
-  ok?: boolean;
-  error?: string;
-  scan?: {
-    scanned: number;
-    created: number;
-    edited: number;
-    removed: number;
-  };
-}
 
 const DEFAULT_SETTINGS: ObuchatorSettings = {
   serverUrl: DEFAULT_SERVER_URL,
@@ -50,133 +23,9 @@ const DEFAULT_SETTINGS: ObuchatorSettings = {
   autoScan: true,
 };
 
-function responseError(response: { json: unknown; status: number }): string {
-  if (typeof response.json === "object" && response.json !== null && "error" in response.json) {
-    const error = (response.json as { error?: unknown }).error;
-    if (typeof error === "string" && error) return error;
-  }
-  return `Obuchator ответил с кодом ${response.status}.`;
-}
-
-class ObuchatorView extends ItemView {
-  private renderId = 0;
-  private messageHandler: ((event: MessageEvent) => void) | null = null;
-
-  constructor(leaf: WorkspaceLeaf, private readonly plugin: ObuchatorPlugin) {
-    super(leaf);
-    this.navigation = false;
-  }
-
-  getViewType(): string {
-    return VIEW_TYPE;
-  }
-
-  getDisplayText(): string {
-    return "Obuchator";
-  }
-
-  getIcon(): string {
-    return "graduation-cap";
-  }
-
-  async onOpen(): Promise<void> {
-    this.addAction("refresh-cw", "Перезагрузить Obuchator", () => {
-      void this.render();
-    });
-    await this.render();
-  }
-
-  async render(): Promise<void> {
-    const renderId = ++this.renderId;
-    this.renderLoading();
-
-    try {
-      await this.plugin.ensureReady();
-      if (renderId !== this.renderId) return;
-      this.renderApp();
-    } catch (error) {
-      if (renderId !== this.renderId) return;
-      const message = error instanceof Error ? error.message : "Не удалось открыть Obuchator.";
-      this.renderError(message);
-    }
-  }
-
-  async onClose(): Promise<void> {
-    this.detachFrameBridge();
-  }
-
-  private prepareContent(): HTMLElement {
-    this.detachFrameBridge();
-    this.contentEl.empty();
-    this.contentEl.addClass("obuchator-plugin-view");
-    return this.contentEl;
-  }
-
-  private renderLoading(): void {
-    const content = this.prepareContent();
-    const state = content.createDiv({ cls: "obuchator-state obuchator-state--loading" });
-    state.createDiv({ cls: "obuchator-mark", text: "О" });
-    state.createDiv({ cls: "obuchator-loader" });
-    state.createEl("p", { text: "Подключаем ваше хранилище…" });
-  }
-
-  private renderApp(): void {
-    const content = this.prepareContent();
-    const iframe = content.createEl("iframe", {
-      cls: "obuchator-frame",
-      attr: {
-        title: "Obuchator",
-        allow: "microphone; clipboard-read; clipboard-write",
-        referrerpolicy: "no-referrer",
-      },
-    });
-    iframe.src = createAppUrl(this.plugin.settings.serverUrl, this.plugin.activeRoute);
-    const expectedOrigin = new URL(normalizeServerUrl(this.plugin.settings.serverUrl)).origin;
-    this.messageHandler = (event) => {
-      if (event.source !== iframe.contentWindow || event.origin !== expectedOrigin) return;
-      void this.plugin.openSource(event.data);
-    };
-    window.addEventListener("message", this.messageHandler);
-  }
-
-  private renderError(message: string): void {
-    const content = this.prepareContent();
-    const state = content.createDiv({ cls: "obuchator-state obuchator-state--error" });
-    state.createDiv({ cls: "obuchator-mark", text: "О" });
-    state.createEl("h2", { text: "Obuchator пока не отвечает" });
-    state.createEl("p", { cls: "obuchator-error-message", text: message });
-    state.createEl("code", { text: normalizeServerUrlSafely(this.plugin.settings.serverUrl) });
-
-    const hint = state.createDiv({ cls: "obuchator-hint" });
-    hint.createSpan({ text: "1" });
-    hint.createEl("p", { text: "Запустите приложение командой npm run dev" });
-
-    const actions = state.createDiv({ cls: "obuchator-actions" });
-    const retry = actions.createEl("button", { cls: "mod-cta", text: "Повторить" });
-    retry.addEventListener("click", () => void this.render());
-    const browser = actions.createEl("button", { text: "Открыть в браузере" });
-    browser.addEventListener("click", () => {
-      window.open(createAppUrl(this.plugin.settings.serverUrl), "_blank", "noopener,noreferrer");
-    });
-  }
-
-  private detachFrameBridge(): void {
-    if (this.messageHandler) window.removeEventListener("message", this.messageHandler);
-    this.messageHandler = null;
-  }
-}
-
-function normalizeServerUrlSafely(value: string): string {
-  try {
-    return normalizeServerUrl(value);
-  } catch {
-    return value || DEFAULT_SERVER_URL;
-  }
-}
-
 export default class ObuchatorPlugin extends Plugin {
   settings: ObuchatorSettings = { ...DEFAULT_SETTINGS };
-  activeRoute = "/";
+  readonly client = new ObuchatorClient(() => this.settings.serverUrl);
   private scanTimer: number | null = null;
   private scanInFlight = false;
   private scanQueued = false;
@@ -184,57 +33,59 @@ export default class ObuchatorPlugin extends Plugin {
 
   async onload(): Promise<void> {
     await this.loadSettings();
-    this.registerView(VIEW_TYPE, (leaf) => new ObuchatorView(leaf, this));
-
-    this.addRibbonIcon("graduation-cap", "Открыть приложение", () => {
-      void this.openRoute("/");
+    this.registerView(VIEW_TYPE, (leaf) => new ObuchatorNativeView(leaf, this));
+    this.addRibbonIcon("graduation-cap", "Открыть учебный пульт", () => void this.openScreen("home"));
+    this.addCommand({
+      id: "open-workspace",
+      name: "Открыть учебный пульт",
+      callback: () => void this.openScreen("home"),
     });
     this.addCommand({
-      id: "open-application",
-      name: "Открыть приложение",
-      callback: () => void this.openRoute("/"),
+      id: "open-vault",
+      name: "Открыть учебный vault",
+      callback: () => void this.openScreen("vault"),
     });
     this.addCommand({
-      id: "start-study-session",
-      name: "Начать учебную сессию",
-      callback: () => void this.openRoute("/study?minutes=20"),
+      id: "start-quiz",
+      name: "Начать тест",
+      callback: () => void this.openScreen("quiz"),
     });
     this.addCommand({
-      id: "start-quick-study-session",
-      name: "Начать быструю сессию на 10 минут",
-      callback: () => void this.openRoute("/study?minutes=10&restart=1"),
+      id: "start-review",
+      name: "Начать повторение",
+      callback: () => void this.openScreen("review"),
     });
     this.addCommand({
-      id: "open-review",
-      name: "Открыть повторение",
-      callback: () => void this.openRoute("/review"),
+      id: "open-assistant",
+      name: "Открыть учебного ассистента",
+      callback: () => void this.openScreen("chat"),
     });
     this.addCommand({
-      id: "open-insights",
-      name: "Открыть личный учебный отчёт",
-      callback: () => void this.openRoute("/insights"),
+      id: "open-progress",
+      name: "Открыть прогресс",
+      callback: () => void this.openScreen("progress"),
     });
     this.addCommand({
       id: "sync-vault",
-      name: "Синхронизировать текущее хранилище",
-      callback: () => void this.syncNow(true),
+      name: "Синхронизировать текущий vault",
+      callback: () => void this.syncVault(true),
     });
     this.addSettingTab(new ObuchatorSettingTab(this));
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (!(file instanceof TFile) || file.extension !== "md") return;
         menu.addItem((item) => item
-          .setTitle("Открыть заметку в учебном приложении")
+          .setTitle("Открыть в учебном vault")
           .setIcon("graduation-cap")
-          .onClick(() => void this.openRoute(`/vault?path=${encodeURIComponent(file.path)}`)));
-      })
+          .onClick(async () => {
+            await this.openScreen("vault");
+          }));
+      }),
     );
 
     this.app.workspace.onLayoutReady(() => {
       this.registerVaultEvents();
-      if (this.settings.syncVaultOnOpen) {
-        void this.connectVault(false).catch(() => undefined);
-      }
+      if (this.settings.syncVaultOnOpen) void this.connectVault(false).catch(() => undefined);
     });
   }
 
@@ -242,45 +93,43 @@ export default class ObuchatorPlugin extends Plugin {
     if (this.scanTimer !== null) window.clearTimeout(this.scanTimer);
   }
 
-  async activateView(): Promise<void> {
+  async ensureReady(): Promise<void> {
+    await this.client.checkConnection();
+    if (this.settings.syncVaultOnOpen) await this.connectVault(false);
+  }
+
+  async openScreen(screen: ScreenId): Promise<void> {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.app.workspace.getLeaf("tab");
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await this.app.workspace.revealLeaf(leaf);
+    if (leaf.view instanceof ObuchatorNativeView) await leaf.view.openScreen(screen);
   }
 
-  async openRoute(route: string): Promise<void> {
-    this.activeRoute = route;
-    await this.activateView();
-    await this.refreshViews();
-  }
-
-  async openSource(value: unknown): Promise<void> {
-    if (!value || typeof value !== "object") return;
-    const message = value as Partial<OpenSourceMessage>;
-    if (message.type !== "obuchator:open-source" || typeof message.notePath !== "string") return;
-    const notePath = message.notePath.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!notePath.endsWith(".md") || notePath.split("/").includes("..")) return;
+  async openNote(path: string, quote = "", sourceStart?: number, sourceEnd?: number): Promise<void> {
+    const notePath = normalizeSourcePath(path);
+    if (!notePath) {
+      new Notice("Obuchator: исходная заметка не найдена в текущем vault.");
+      return;
+    }
     const file = this.app.vault.getAbstractFileByPath(notePath);
     if (!(file instanceof TFile)) {
       new Notice(`Obuchator: заметка «${notePath}» не найдена.`);
       return;
     }
-
     const leaf = this.app.workspace.getLeaf("tab");
     await leaf.openFile(file);
     await this.app.workspace.revealLeaf(leaf);
-    if (!(leaf.view instanceof MarkdownView)) return;
+    if (!(leaf.view instanceof MarkdownView) || !quote) return;
 
     const editor = leaf.view.editor;
     const content = editor.getValue();
-    const quote = typeof message.sourceQuote === "string" ? message.sourceQuote : "";
-    let start = Number.isInteger(message.sourceStart) ? message.sourceStart as number : -1;
-    let end = Number.isInteger(message.sourceEnd) ? message.sourceEnd as number : -1;
-    if (!quote || content.slice(start, end) !== quote) {
-      start = quote ? content.indexOf(quote) : -1;
+    let start = Number.isInteger(sourceStart) ? sourceStart as number : -1;
+    let end = Number.isInteger(sourceEnd) ? sourceEnd as number : -1;
+    if (content.slice(start, end) !== quote) {
+      start = content.indexOf(quote);
       end = start >= 0 ? start + quote.length : -1;
     }
     if (start < 0 || end < start) return;
@@ -290,52 +139,42 @@ export default class ObuchatorPlugin extends Plugin {
     editor.scrollIntoView({ from, to }, true);
   }
 
-  async ensureReady(): Promise<void> {
-    await this.checkConnection();
-    if (this.settings.syncVaultOnOpen) await this.connectVault(false);
+  async connectVault(scan: boolean): Promise<BridgeResponse> {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) {
+      throw new Error("Obuchator поддерживает только настольную версию Obsidian.");
+    }
+    return this.client.connectVault(adapter.getBasePath(), scan);
   }
 
-  async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+  async syncVault(showNotice: boolean): Promise<BridgeResponse> {
+    try {
+      const result = await this.connectVault(true);
+      if (showNotice) {
+        const scan = result.scan;
+        const details = scan
+          ? `${scan.scanned} заметок · +${scan.created} · Δ${scan.edited} · −${scan.removed}`
+          : "vault подключён";
+        new Notice(`Obuchator: ${details}.`);
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось синхронизировать vault.";
+      if (showNotice) new Notice(`Obuchator: ${message}`, 7_000);
+      throw error;
+    }
   }
 
   async refreshViews(): Promise<void> {
     const views = this.app.workspace
       .getLeavesOfType(VIEW_TYPE)
       .map((leaf) => leaf.view)
-      .filter((view): view is ObuchatorView => view instanceof ObuchatorView);
+      .filter((view): view is ObuchatorNativeView => view instanceof ObuchatorNativeView);
     await Promise.all(views.map((view) => view.render()));
   }
 
-  async checkConnection(): Promise<void> {
-    const response = await requestUrl({
-      url: createBridgeUrl(this.settings.serverUrl),
-      method: "GET",
-      headers: { [BRIDGE_HEADER]: BRIDGE_HEADER_VALUE },
-      throw: false,
-    });
-    if (response.status < 200 || response.status >= 300) throw new Error(responseError(response));
-  }
-
-  async connectVault(scan: boolean): Promise<BridgeResponse> {
-    const adapter = this.app.vault.adapter;
-    if (!(adapter instanceof FileSystemAdapter)) {
-      throw new Error("Плагин Obuchator работает только в настольной версии Obsidian.");
-    }
-
-    const response = await requestUrl({
-      url: createBridgeUrl(this.settings.serverUrl),
-      method: "POST",
-      contentType: "application/json",
-      headers: { [BRIDGE_HEADER]: BRIDGE_HEADER_VALUE },
-      body: JSON.stringify({
-        action: scan ? "scan" : "connect",
-        vaultPath: adapter.getBasePath(),
-      }),
-      throw: false,
-    });
-    if (response.status < 200 || response.status >= 300) throw new Error(responseError(response));
-    return response.json as BridgeResponse;
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
   }
 
   private async loadSettings(): Promise<void> {
@@ -344,7 +183,7 @@ export default class ObuchatorPlugin extends Plugin {
   }
 
   private registerVaultEvents(): void {
-    const schedule = () => this.scheduleScan();
+    const schedule = (): void => this.scheduleScan();
     this.registerEvent(this.app.vault.on("create", schedule));
     this.registerEvent(this.app.vault.on("modify", schedule));
     this.registerEvent(this.app.vault.on("delete", schedule));
@@ -368,6 +207,7 @@ export default class ObuchatorPlugin extends Plugin {
     this.scanInFlight = true;
     try {
       await this.connectVault(true);
+      await this.refreshViews();
     } catch (error) {
       const now = Date.now();
       if (now - this.lastScanErrorAt >= ERROR_NOTICE_COOLDOWN_MS) {
@@ -383,19 +223,6 @@ export default class ObuchatorPlugin extends Plugin {
       }
     }
   }
-
-  private async syncNow(showNotice: boolean): Promise<void> {
-    try {
-      const result = await this.connectVault(true);
-      if (showNotice) {
-        const scanned = result.scan?.scanned ?? 0;
-        new Notice(`Obuchator: синхронизировано заметок — ${scanned}.`);
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Не удалось синхронизировать vault.";
-      new Notice(`Obuchator: ${message}`, 7_000);
-    }
-  }
 }
 
 class ObuchatorSettingTab extends PluginSettingTab {
@@ -406,132 +233,153 @@ class ObuchatorSettingTab extends PluginSettingTab {
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
       {
-        name: "Адрес приложения",
-        desc: "Адрес запущенного приложения.",
+        name: "Адрес локального сервиса",
+        desc: "По умолчанию сервис запускается на этом компьютере и не передаёт запросы в сеть.",
         control: {
           type: "text",
           key: "serverUrl",
           placeholder: DEFAULT_SERVER_URL,
+          validate: (value) => {
+            try {
+              normalizeServerUrl(value);
+              return undefined;
+            } catch {
+              return "Введите адрес вида http://127.0.0.1:3100.";
+            }
+          },
         },
       },
       {
         name: "Подключать vault при открытии",
-        desc: "Obuchator автоматически добавит текущее хранилище, сохранив остальные.",
-        control: {
-          type: "toggle",
-          key: "syncVaultOnOpen",
-        },
+        desc: "Добавляет текущий vault к учебным источникам, не удаляя другие источники.",
+        control: { type: "toggle", key: "syncVaultOnOpen" },
       },
       {
-        name: "Автообновление конспектов",
-        desc: "Индекс обновится через две секунды после изменения, переименования или удаления заметки.",
-        control: {
-          type: "toggle",
-          key: "autoScan",
-        },
+        name: "Автоматически обновлять индекс",
+        desc: "Повторно индексирует материалы через две секунды после изменения Markdown-файла.",
+        control: { type: "toggle", key: "autoScan" },
       },
       {
         name: "Проверка подключения",
-        desc: "Подключить текущий vault и сразу обновить его заметки.",
+        desc: "Проверяет локальный сервис и синхронизирует текущий vault.",
         render: (setting) => {
-          setting.addButton((button) =>
-            button
-              .setButtonText("Проверить и синхронизировать")
-              .setCta()
-              .onClick(async () => {
-                button.setDisabled(true).setButtonText("Подключаем…");
-                try {
-                  const result = await this.plugin.connectVault(true);
-                  new Notice(`Obuchator подключён. Заметок: ${result.scan?.scanned ?? 0}.`);
-                  await this.plugin.refreshViews();
-                } catch (error) {
-                  const message = error instanceof Error ? error.message : "Не удалось подключиться.";
-                  new Notice(`Obuchator: ${message}`, 7_000);
-                } finally {
-                  button.setDisabled(false).setButtonText("Проверить и синхронизировать");
-                }
-              })
-          );
+          setting.addButton((button) => button
+            .setButtonText("Проверить и синхронизировать")
+            .setCta()
+            .onClick(async () => {
+              button.setDisabled(true).setButtonText("Подключаю…");
+              try {
+                this.plugin.settings.serverUrl = normalizeServerUrl(this.plugin.settings.serverUrl);
+                await this.plugin.saveSettings();
+                await this.plugin.syncVault(true);
+                await this.plugin.refreshViews();
+              } catch (error) {
+                const message = error instanceof Error ? error.message : "Не удалось подключиться.";
+                new Notice(`Obuchator: ${message}`, 7_000);
+              } finally {
+                button.setDisabled(false).setButtonText("Проверить и синхронизировать");
+              }
+            }));
         },
       },
       {
-        name: "Открыть приложение",
-        desc: "Открыть учебное пространство Obuchator в новой вкладке.",
+        name: "Учебный пульт",
+        desc: "Открывает нативный учебный интерфейс в новой вкладке.",
         render: (setting) => {
-          setting.addButton((button) =>
-            button.setButtonText("Открыть приложение").onClick(() => void this.plugin.openRoute("/"))
-          );
+          setting.addButton((button) => button
+            .setButtonText("Открыть")
+            .onClick(() => void this.plugin.openScreen("home")));
         },
       },
     ];
   }
 
+  getControlValue(key: string): unknown {
+    if (key === "serverUrl" || key === "syncVaultOnOpen" || key === "autoScan") {
+      return this.plugin.settings[key];
+    }
+    return undefined;
+  }
+
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === "serverUrl" && typeof value === "string") {
+      this.plugin.settings.serverUrl = value.trim();
+    } else if (key === "syncVaultOnOpen" && typeof value === "boolean") {
+      this.plugin.settings.syncVaultOnOpen = value;
+    } else if (key === "autoScan" && typeof value === "boolean") {
+      this.plugin.settings.autoScan = value;
+    } else {
+      return;
+    }
+    await this.plugin.saveSettings();
+  }
+
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.addClass("obuchator-settings");
+    containerEl.addClass("obuchator-native-settings");
     containerEl.createEl("p", {
       cls: "setting-item-description",
-      text: "Учитесь по своим заметкам, не выходя из Obsidian.",
+      text: "Нативный интерфейс работает внутри Obsidian, а локальный сервис хранит учебную историю, расписание повторений и настройки модели.",
     });
 
     new Setting(containerEl)
-      .setName("Адрес приложения")
-      .setDesc("Адрес запущенного приложения.")
-      .addText((text) =>
-        text
-          .setPlaceholder(DEFAULT_SERVER_URL)
-          .setValue(this.plugin.settings.serverUrl)
-          .onChange(async (value) => {
-            this.plugin.settings.serverUrl = value.trim();
-            await this.plugin.saveSettings();
-          })
-      );
+      .setName("Адрес локального сервиса")
+      .setDesc("По умолчанию сервис запускается на этом компьютере и не передаёт запросы в сеть.")
+      .addText((text) => text
+        .setPlaceholder(DEFAULT_SERVER_URL)
+        .setValue(this.plugin.settings.serverUrl)
+        .onChange(async (value) => {
+          this.plugin.settings.serverUrl = value.trim();
+          await this.plugin.saveSettings();
+        }));
 
     new Setting(containerEl)
       .setName("Подключать vault при открытии")
-      .setDesc("Obuchator автоматически добавит текущее хранилище, сохранив остальные.")
-      .addToggle((toggle) =>
-        toggle.setValue(this.plugin.settings.syncVaultOnOpen).onChange(async (value) => {
+      .setDesc("Добавляет текущий vault к учебным источникам, не удаляя другие источники.")
+      .addToggle((toggle) => toggle
+        .setValue(this.plugin.settings.syncVaultOnOpen)
+        .onChange(async (value) => {
           this.plugin.settings.syncVaultOnOpen = value;
           await this.plugin.saveSettings();
-        })
-      );
+        }));
 
     new Setting(containerEl)
-      .setName("Автообновление конспектов")
-      .setDesc("Индекс обновится через две секунды после изменений, переименования или удаления заметки.")
-      .addToggle((toggle) =>
-        toggle.setValue(this.plugin.settings.autoScan).onChange(async (value) => {
+      .setName("Автоматически обновлять индекс")
+      .setDesc("Повторно индексирует материалы через две секунды после изменения Markdown-файла.")
+      .addToggle((toggle) => toggle
+        .setValue(this.plugin.settings.autoScan)
+        .onChange(async (value) => {
           this.plugin.settings.autoScan = value;
           await this.plugin.saveSettings();
-        })
-      );
+        }));
 
     new Setting(containerEl)
       .setName("Проверка подключения")
-      .setDesc("Подключить текущий vault и сразу обновить его заметки.")
-      .addButton((button) =>
-        button
-          .setButtonText("Проверить и синхронизировать")
-          .setCta()
-          .onClick(async () => {
-            button.setDisabled(true).setButtonText("Подключаем…");
-            try {
-              const result = await this.plugin.connectVault(true);
-              new Notice(`Obuchator подключён. Заметок: ${result.scan?.scanned ?? 0}.`);
-              await this.plugin.refreshViews();
-            } catch (error) {
-              const message = error instanceof Error ? error.message : "Не удалось подключиться.";
-              new Notice(`Obuchator: ${message}`, 7_000);
-            } finally {
-              button.setDisabled(false).setButtonText("Проверить и синхронизировать");
-            }
-          })
-      );
+      .setDesc("Проверяет локальный сервис и синхронизирует текущий vault.")
+      .addButton((button) => button
+        .setButtonText("Проверить и синхронизировать")
+        .setCta()
+        .onClick(async () => {
+          button.setDisabled(true).setButtonText("Подключаю…");
+          try {
+            this.plugin.settings.serverUrl = normalizeServerUrl(this.plugin.settings.serverUrl);
+            await this.plugin.saveSettings();
+            await this.plugin.syncVault(true);
+            await this.plugin.refreshViews();
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Не удалось подключиться.";
+            new Notice(`Obuchator: ${message}`, 7_000);
+          } finally {
+            button.setDisabled(false).setButtonText("Проверить и синхронизировать");
+          }
+        }));
 
-    new Setting(containerEl).addButton((button) =>
-      button.setButtonText("Открыть приложение").onClick(() => void this.plugin.openRoute("/"))
-    );
+    new Setting(containerEl)
+      .setName("Учебный пульт")
+      .setDesc("Открывает нативный учебный интерфейс в новой вкладке.")
+      .addButton((button) => button
+        .setButtonText("Открыть")
+        .onClick(() => void this.plugin.openScreen("home")));
   }
 }

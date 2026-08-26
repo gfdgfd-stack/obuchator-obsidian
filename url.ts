@@ -20,8 +20,6 @@ export function createBridgeUrl(serverUrl: string): string {
   return new URL("api/obsidian/bridge", `${normalizeServerUrl(serverUrl)}/`).toString();
 }
 
-export function createAppUrl(serverUrl: string, route = "/"): string {
-  const url = new URL(route, `${normalizeServerUrl(serverUrl)}/`);
-  url.searchParams.set("embed", "obsidian");
-  return url.toString();
+export function createEndpointUrl(serverUrl: string, path: string): string {
+  return new URL(path.replace(/^\/+/, ""), `${normalizeServerUrl(serverUrl)}/`).toString();
 }
