@@ -12,5 +12,5 @@
     "target": "ES2018",
     "types": ["node"]
   },
-  "include": ["main.ts", "url.ts"]
+  "include": ["main.ts", "url.ts", "src/**/*.ts"]
 }

@@ -13,6 +13,7 @@ export default defineConfig(
     "main.js",
     "package.json",
     "package-lock.json",
+    "scripts/embed-fonts.mjs",
     "tsconfig.json",
   ]),
   {

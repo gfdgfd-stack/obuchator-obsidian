@@ -1,55 +1,82 @@
-# Obuchator for Obsidian
+# Obuchator
 
-Obuchator opens your learning workspace in an Obsidian tab, connects the current vault, and refreshes its study index when notes change.
+Obuchator turns Markdown notes into a native study workspace inside Obsidian. It adds source-linked quizzes, FSRS review, an AI study assistant, progress tracking, and automatic vault indexing without embedding a website.
+
+## Features
+
+- Native Obsidian view with responsive navigation and keyboard-accessible controls.
+- Daily dashboard with study goals, review queue, mistakes, streaks, and recent note activity.
+- Vault search and Markdown reading rendered with Obsidian's own Markdown renderer.
+- Quiz generation from selected notes, saved quiz sets, answer feedback, explanations, and source links.
+- FSRS review with confidence tracking, error repair, rating previews, and exact-source navigation.
+- AI assistant grounded in the notes indexed by the local Obuchator service.
+- Concept mastery, weak-topic tracking, and deadline-based study campaigns.
+- Automatic debounced indexing after Markdown files are created, edited, renamed, or deleted.
 
 ## Requirements
 
 - Obsidian Desktop 1.7.2 or newer on Windows, macOS, or Linux.
-- A running Obuchator companion service. The default address is `http://127.0.0.1:3100`.
+- A running [Obuchator companion application](https://github.com/gfdgfd-stack/obuchator). The default address is `http://127.0.0.1:3100`.
 
-The companion service is distributed and maintained separately. Its source code is not included in this plugin repository. This release is intended for users who already have an Obuchator installation.
+The plugin is desktop-only because the companion application indexes the current vault through its absolute local filesystem path. The companion application stores the SQLite study history, runs FSRS scheduling, and communicates with an AI provider when the user has configured one.
 
 ## Usage
 
-1. Start the Obuchator companion service.
-2. Open **Settings → Community plugins → Obuchator** and verify the service address.
-3. Select the graduation-cap icon in the left ribbon, or run **Obuchator: Open application** from the command palette.
-4. Keep **Auto-refresh notes** enabled to update the study index after vault changes.
+1. Start the Obuchator companion application.
+2. Open **Settings → Community plugins → Obuchator** and verify the local service address.
+3. Select **Check and sync** to connect the current vault.
+4. Select the graduation-cap icon in the ribbon, or run **Open learning workspace** from the command palette.
 
-The plugin keeps the full Obuchator interface and features inside its own Obsidian tab. Commands open a 10- or 20-minute study session, FSRS review, the personal learning report, and manual vault sync.
+The native workspace contains six sections:
 
-Use **Open source** after answering a quiz or review question to return to the exact supporting quote. The plugin verifies the iframe origin, opens the Markdown file in the current vault, relocates a quote if surrounding text moved, and selects it in the editor.
-
-The Markdown file menu also includes **Open note in Obuchator**.
+- **Dashboard** — today's goal, review queue, mistakes, and recent activity.
+- **Vault** — search, read, and open Markdown source files.
+- **Quiz** — generate or resume quizzes and inspect answer feedback.
+- **Review** — complete scheduled FSRS reviews and repair errors.
+- **Assistant** — ask questions grounded in indexed notes.
+- **Progress** — inspect concept mastery and plan study campaigns.
 
 ## Network and privacy disclosure
 
 Obuchator uses the network as follows:
 
 - The plugin sends `GET` and `POST` requests to the companion service address configured in settings.
-- The default address uses the local loopback interface and does not leave your computer.
-- The plugin sends the absolute path of the current vault so the local companion service can index its Markdown files.
-- The Obuchator tab loads the configured service URL in an iframe.
-- If you replace the local address with a remote URL, requests and the vault path are sent to that remote server. Only use a server you trust.
-- The plugin contains no client-side telemetry and does not contact advertising or analytics services.
+- The default address is the local loopback interface, so requests do not leave the computer.
+- The plugin sends the absolute path of the current vault to the companion service so it can index Markdown files and attachments.
+- If the service address is changed to a remote URL, requests and the absolute vault path are sent to that server. Only use a server you trust.
+- The plugin does not embed remote pages, load remote interface assets, include client-side telemetry, or contact advertising services.
+- The companion application may contact an AI provider selected and configured by the user. AI requests are made by the companion service, not directly by this plugin.
+- No Obsidian or Obuchator account is required for the local workflow.
 
-The companion application can use an AI provider configured by the user. That communication is performed by the companion service, not directly by this plugin.
+## Manual installation
+
+Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub release and copy them to:
+
+```text
+<vault>/.obsidian/plugins/obuchator/
+```
+
+Reload Obsidian, open **Settings → Community plugins**, and enable **Obuchator**.
 
 ## Development
 
 ```bash
 npm install
-npm run dev
+npm test
+npm run build
+npm run lint
 ```
 
-Create a production build:
+Create a release-ready package:
 
 ```bash
-npm run build
+npm run package
 ```
 
 The release assets are `main.js`, `manifest.json`, and `styles.css`.
 
+The embedded Geist and Geist Mono typefaces are distributed under the SIL Open Font License 1.1. Font binaries are supplied by Fontsource at build time.
+
 ## License
 
-The Obuchator plugin wrapper is available under the [MIT License](LICENSE). The license does not apply to the separately distributed companion application.
+The Obuchator plugin is available under the [MIT License](LICENSE).
