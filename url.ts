@@ -1,4 +1,4 @@
-export const DEFAULT_SERVER_URL = "http://127.0.0.1:3000";
+export const DEFAULT_SERVER_URL = "http://127.0.0.1:3100";
 
 export function normalizeServerUrl(value: string): string {
   const trimmed = value.trim();
@@ -20,8 +20,8 @@ export function createBridgeUrl(serverUrl: string): string {
   return new URL("api/obsidian/bridge", `${normalizeServerUrl(serverUrl)}/`).toString();
 }
 
-export function createAppUrl(serverUrl: string): string {
-  const url = new URL(`${normalizeServerUrl(serverUrl)}/`);
+export function createAppUrl(serverUrl: string, route = "/"): string {
+  const url = new URL(route, `${normalizeServerUrl(serverUrl)}/`);
   url.searchParams.set("embed", "obsidian");
   return url.toString();
 }

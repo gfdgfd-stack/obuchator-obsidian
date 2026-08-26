@@ -1,9 +1,9 @@
 {
   "id": "obuchator",
   "name": "Obuchator",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "minAppVersion": "1.7.2",
-  "description": "Open your Obuchator learning workspace, sync the current vault, and refresh its study index from Obsidian.",
+  "description": "Study your vault with source-linked quizzes, FSRS review, and local learning sessions.",
   "author": "gfdgfd-stack",
   "authorUrl": "https://github.com/gfdgfd-stack",
   "isDesktopOnly": true
